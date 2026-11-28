@@ -32,6 +32,7 @@ pg_resolve_container() {
   if [ -n "$PG_CONTAINER" ]; then
     docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER" \
       || die "실행 중인 컨테이너 '$PG_CONTAINER' 가 없습니다"
+    pg_check_conn
     return
   fi
   local found
@@ -47,6 +48,13 @@ pg_resolve_container() {
     printf '  %s\n' $found >&2
     exit 1
   fi
+  pg_check_conn
+}
+
+# 접속 확인 — 실패를 "DB/계정이 없다"로 잘못 판단하지 않도록 먼저 검사
+pg_check_conn() {
+  echo "SELECT 1;" | pg_psql -tA >/dev/null \
+    || die "[$PG_CONTAINER] postgres 에 접속하지 못했습니다 (컨테이너 상태: op docker-status)"
 }
 
 # psql 실행: SQL 은 표준입력으로 전달 (비밀번호가 ps 목록에 노출되지 않도록)

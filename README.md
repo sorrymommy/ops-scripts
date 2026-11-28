@@ -100,6 +100,7 @@ Docker 로 띄운 PostgreSQL 컨테이너에 `docker exec` 로 들어가 실행�
 | `op postgres user-passwd <계정>` | 비밀번호 변경 |
 | `op postgres user-drop <계정>` | 계정 삭제 (이름 재입력 확인, 소유 객체 있으면 중단) |
 | `op postgres db-create <DB> <계정>` | 새 DB + 소유 계정 생성 (새 서비스용), 다른 계정 접속 차단 |
+| `op postgres db-drop <DB>` | DB 삭제 (삭제 전 백업 선택 — 기본 백업, 이름 재입력 확인, 접속 세션 강제 종료) |
 | `op postgres db-list [DB]` | DB 목록·용량, DB 지정 시 큰 테이블 상위 10 |
 | `op postgres conn` | 접속 수, 계정별 세션, 5초 넘게 실행 중인 쿼리 |
 | `op postgres psql [DB]` | 관리자 권한으로 psql 대화형 접속 |
@@ -119,6 +120,22 @@ Docker 로 띄운 PostgreSQL 컨테이너에 `docker exec` 로 들어가 실행�
 op postgres db-create shopdb shopuser            # DB + 소유 계정 (앱이 이 계정으로 접속, 마이그레이션 포함)
 op postgres user-create report shopdb --readonly # 조회용 계정이 필요하면
 op postgres user-grants report shopdb            # 확인
+```
+
+**서비스 정리 (DB 삭제)**
+
+```bash
+docker stop <앱 컨테이너>                         # DB 를 쓰는 앱 먼저 중지 (권장)
+op postgres db-drop shopdb                       # 백업(현재 디렉토리에 shopdb_날짜.dump) → 이름 확인 → 삭제
+op postgres user-drop report                     # 계정은 자동으로 지우지 않음 → 필요하면 따로
+op postgres user-drop shopuser
+```
+
+백업 복원:
+
+```bash
+echo 'CREATE DATABASE shopdb;' | docker exec -i <컨테이너> sh -c 'psql -U "$POSTGRES_USER" -d postgres'
+docker exec -i <컨테이너> sh -c 'pg_restore -U "$POSTGRES_USER" -d shopdb --no-owner' < shopdb_날짜.dump
 ```
 
 ---
