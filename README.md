@@ -41,29 +41,85 @@ git clone https://github.com/sorrymommy/ops-scripts.git ~/op
 ### 1-2. 실행 권한 + PATH 등록
 
 ```bash
-chmod +x ~/op/op ~/op/*.sh
 echo 'export PATH="$HOME/op:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-이제 어느 디렉토리에서든 `op`, `mem-check.sh` 등을 바로 실행할 수 있습니다.
+이제 어느 디렉토리에서든 `op` 를 바로 실행할 수 있습니다.
+하위 폴더(`postgres/` 등)는 PATH 에 넣지 않고 `op postgres ...` 로 실행하므로 추가 설정이 필요 없습니다.
+
+> 실행 권한은 저장소에 포함돼 있습니다. 혹시 `Permission denied` 가 나면: `chmod +x ~/op/op ~/op/*.sh ~/op/*/*.sh`
 
 ---
 
 ## 2. 사용법
 
+**기억할 것은 `op` 하나.** 목록을 보고 따라가면 된다.
+
 ```bash
-op                  # 스크립트 목록과 설명 보기
-mem-check.sh        # 메모리 점검
+op                               # 전체 목록 (공통 + 하위 폴더)
+op mem-check                     # 공통 스크립트 실행 (.sh 생략 가능)
+op postgres                      # postgres 스크립트 목록만
+op postgres user-create appuser mydb   # 하위 폴더 스크립트 실행
 ```
 
-| 스크립트 | 설명 |
+### 구조
+
+```
+~/op/
+├── op                  # 목록 / 실행기
+├── *.sh                # 공통: 서버·Docker 수준 작업
+├── postgres/           # PostgreSQL 안에서 하는 작업 (계정, 권한, 용량, 세션)
+│   ├── _lib.sh         # 공통 함수 (_ 로 시작 → 목록에서 숨김)
+│   ├── *.sh
+│   └── sql/            # 스크립트로 만들기 애매한 SQL 메모 (복사해서 수정해 사용)
+└── mysql/              # (예정)
+```
+
+### 공통
+
+| 명령 | 설명 |
 |---|---|
-| `op` | 스크립트 목록과 설명 출력 |
-| `mem-check.sh` | 메모리 종합 점검 (free, 상위 프로세스, 컨테이너별, 메모리 압박, OOM 이력) |
-| `disk-check.sh` | 디스크 용량, 큰 디렉토리, Docker 디스크 사용량 |
-| `docker-status.sh` | 컨테이너 상태와 리소스 사용량 |
-| `docker-logs.sh <컨테이너> [줄수]` | 컨테이너 로그 보기 (기본 200줄, 이후 실시간 추적) |
+| `op mem-check` | 메모리 종합 점검 (free, 상위 프로세스, 컨테이너별, 메모리 압박, OOM 이력) |
+| `op disk-check [경로]` | 디스크 용량, inode, 큰 디렉토리, Docker 디스크 사용량 |
+| `op docker-status` | 컨테이너 상태, 재시작 횟수, OOM 여부, 리소스 사용량 |
+| `op docker-logs <컨테이너> [줄수]` | 컨테이너 로그 (기본 200줄, 이후 실시간 추적) |
+
+### postgres
+
+Docker 로 띄운 PostgreSQL 컨테이너에 `docker exec` 로 들어가 실행한다.
+서버에 psql 을 따로 설치할 필요 없고, 관리자 비밀번호도 필요 없다(컨테이너 내부 로컬 접속).
+
+| 명령 | 설명 |
+|---|---|
+| `op postgres user-list` | 계정 목록 (로그인·슈퍼유저 여부), DB별 소유자 |
+| `op postgres user-grants <계정> <DB>` | 계정이 DB 에서 가진 스키마·테이블 권한 |
+| `op postgres user-create <계정>` | 로그인 계정만 생성 |
+| `op postgres user-create <계정> <DB>` | 계정 생성 + DB 읽기/쓰기 (앱용) |
+| `op postgres user-create <계정> <DB> --readonly` | 계정 생성 + DB 읽기 전용 |
+| `op postgres user-passwd <계정>` | 비밀번호 변경 |
+| `op postgres user-drop <계정>` | 계정 삭제 (이름 재입력 확인, 소유 객체 있으면 중단) |
+| `op postgres db-create <DB> <계정>` | 새 DB + 소유 계정 생성 (새 서비스용), 다른 계정 접속 차단 |
+| `op postgres db-list [DB]` | DB 목록·용량, DB 지정 시 큰 테이블 상위 10 |
+| `op postgres conn` | 접속 수, 계정별 세션, 5초 넘게 실행 중인 쿼리 |
+| `op postgres psql [DB]` | 관리자 권한으로 psql 대화형 접속 |
+
+**대상 컨테이너**: postgres 이미지 컨테이너가 하나면 자동으로 찾는다.
+여러 개면 `-c <컨테이너>` 를 붙이거나 `export PG_CONTAINER=<컨테이너>` 로 지정.
+
+**권한 범위**: `user-create` 는 `public` 스키마에 대해, 기존 테이블 + **앞으로 DB 소유자가 만들 테이블**까지 권한을 준다
+(`ALTER DEFAULT PRIVILEGES FOR ROLE <DB 소유자>`). 다른 스키마는 `postgres/sql/readonly-user.sql` 참고.
+
+**비밀번호**: 실행 중에 입력받는다 (화면·shell history·ps 목록에 남지 않음).
+계정·DB 이름은 소문자·숫자·`_` 만 허용한다.
+
+**일반적인 흐름 (새 서비스)**
+
+```bash
+op postgres db-create shopdb shopuser            # DB + 소유 계정 (앱이 이 계정으로 접속, 마이그레이션 포함)
+op postgres user-create report shopdb --readonly # 조회용 계정이 필요하면
+op postgres user-grants report shopdb            # 확인
+```
 
 ---
 
@@ -73,7 +129,6 @@ mem-check.sh        # 메모리 점검
 
 ```bash
 cd ~/op && git pull
-chmod +x ~/op/op ~/op/*.sh   # 새 스크립트가 생긴 경우
 ```
 
 ---
@@ -81,10 +136,14 @@ chmod +x ~/op/op ~/op/*.sh   # 새 스크립트가 생긴 경우
 ## 4. 새 스크립트 추가 규칙
 
 1. 파일 이름은 **`대상-동작.sh`** (예: `nginx-reload.sh`, `backup-check.sh`)
-2. 2번째 줄에 **`# 설명: ...`** 을 반드시 적습니다. `op` 가 이 줄을 읽어 목록에 보여줍니다.
+   - 서버·Docker 수준 작업 → 최상위, DB 안에서 하는 작업 → `postgres/`, `mysql/` 등 하위 폴더
+   - 하위 폴더는 소문자로, 그 안의 파일은 폴더 이름 접두사 없이 (`postgres/user-create.sh`)
+   - 공통 함수 파일은 `_` 로 시작 (`_lib.sh`) → `op` 목록에서 숨겨짐
+2. 2번째 줄에 **`# 설명: ...`** 을 반드시 적습니다. `op` 가 이 줄을 읽어 목록에 보여줍니다. 인자가 있으면 `— <인자>` 형식으로 끝에 붙입니다.
 3. 출력에 **"어디를 보면 되는지"** 를 함께 적습니다. (결과 해석법도 잊어버리기 때문)
 4. 서버마다 다른 값(컨테이너 이름, 경로 등)은 하드코딩하지 말고 **인자**로 받습니다.
-5. 비밀번호·토큰·내부 IP는 커밋하지 않습니다.
+5. 비밀번호·토큰·내부 IP는 커밋하지 않습니다. **이 저장소는 public** 입니다.
+6. 삭제처럼 되돌릴 수 없는 작업은 대상 이름을 다시 입력받아 확인합니다.
 
 템플릿:
 
