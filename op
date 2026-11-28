@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# 설명: op 스크립트 목록과 설명 보기
+DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+echo "ops-scripts ($DIR)"
+echo
+for f in "$DIR"/*.sh; do
+  [ -e "$f" ] || continue
+  printf "  %-22s %s\n" "$(basename "$f")" "$(sed -n 's/^# 설명: //p' "$f" | head -1)"
+done
+echo
+echo "업데이트: cd $DIR && git pull"
