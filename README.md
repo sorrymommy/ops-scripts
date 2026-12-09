@@ -73,6 +73,7 @@ op postgres user-create appuser mydb   # 하위 폴더 스크립트 실행
 │   ├── _lib.sh         # 공통 함수 (_ 로 시작 → 목록에서 숨김)
 │   ├── *.sh
 │   └── sql/            # 스크립트로 만들기 애매한 SQL 메모 (복사해서 수정해 사용)
+├── redmine/            # Docker Redmine 운영 (저장소 연동 등)
 └── mysql/              # (예정)
 ```
 
@@ -136,6 +137,28 @@ op postgres user-drop shopuser
 ```bash
 echo 'CREATE DATABASE shopdb;' | docker exec -i <컨테이너> sh -c 'psql -U "$POSTGRES_USER" -d postgres'
 docker exec -i <컨테이너> sh -c 'pg_restore -U "$POSTGRES_USER" -d shopdb --no-owner' < shopdb_날짜.dump
+```
+
+### redmine
+
+Docker 로 띄운 Redmine(공식 이미지)에서 GitHub 저장소를 연동한다.
+Redmine 은 원격 저장소를 직접 읽지 못하므로, 서버에 **미러(bare) 저장소**를 두고 그 경로를 프로젝트에 등록한다.
+
+| 명령 | 설명 |
+|---|---|
+| `op redmine repo-add <저장소>` | 미러 클론(`git clone --mirror`) + `chown 999:999` 만 |
+| `op redmine repo-add <저장소> <프로젝트>` | + 프로젝트에 등록하고 커밋 바로 반영 (저장소 식별자 = 저장소 이름) |
+| `op redmine repo-add <저장소> <프로젝트> <식별자> [--default]` | 식별자 지정, `--default` 는 주 저장소 |
+
+- **Redmine 폴더**: 실행 중인 redmine 컨테이너의 compose 폴더를 자동으로 찾는다. 여러 개면 `-d <폴더>` 또는 `export REDMINE_DIR=<폴더>`.
+- **GitHub 소유자**: 이미 받아 둔 미러의 origin 에서 읽는다. 첫 저장소이거나 다른 소유자면 `-o <소유자>` 또는 `<소유자>/<저장소>`.
+- **전제**: compose 에 `./volumes/redmine/repos:/usr/src/redmine/repos` 마운트(`:ro` 가능), private 저장소면 서버 root 에 GitHub SSH 키.
+- 저장소 등록은 REST API 에 기능이 없어서 컨테이너 안 `rails runner` 로 한다. 볼륨이 `:ro` 여도 DB 기록만 하므로 문제없다.
+- 다시 실행해도 된다: 미러가 있으면 fetch 만, 이미 등록돼 있으면 건너뛴다. 같은 식별자가 다른 경로로 등록돼 있으면 멈춘다.
+
+```bash
+op redmine repo-add lions-api lions api --default   # 첫 저장소: 주 저장소로
+op redmine repo-add lions-web lions web             # 같은 프로젝트에 하나 더
 ```
 
 ---
