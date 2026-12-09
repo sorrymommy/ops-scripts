@@ -10,12 +10,14 @@
 # 옵션
 #   -o <소유자>      GitHub 소유자. 생략하면 이미 받아 둔 미러의 origin 에서 읽는다
 #                    (<소유자>/<저장소> 형식으로 줘도 된다)
+#   --ssh            SSH(git@github.com)로 받는다. 기본은 기존 미러와 같은 방식, 없으면 HTTPS
 #   -d <폴더>        Redmine compose 폴더. 생략하면 실행 중인 redmine 컨테이너에서 찾는다
 #
 # 전제
 #   - compose 에 ./volumes/redmine/repos:/usr/src/redmine/repos 마운트 (:ro 가능)
 #   - 컨테이너 사용자 uid 999 (공식 redmine 이미지)
-#   - private 저장소면 이 서버 root 에 GitHub SSH 키
+#   - private 저장소면 이 서버 root 에 GitHub 인증 (HTTPS 토큰 또는 SSH 키)
+#   - GitHub 연결이 안 되면 멈춰 있지 않고 30초 안에 실패한다
 #
 # 같은 명령을 다시 실행해도 된다: 이미 있으면 fetch 만, 이미 등록돼 있으면 건너뛴다.
 set -u
@@ -26,12 +28,14 @@ usage() { sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 OWNER="${GH_OWNER:-}"
 APP="${REDMINE_DIR:-}"
 DEFAULT=false
+SCHEME=""
 ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) OWNER="${2:-}"; shift 2 ;;
     -d) APP="${2:-}"; shift 2 ;;
     --default) DEFAULT=true; shift ;;
+    --ssh) SCHEME=ssh; shift ;;
     -h|--help) usage ;;
     *) ARGS+=("$1"); shift ;;
   esac
@@ -66,24 +70,44 @@ REPOS="$APP/volumes/redmine/repos"
 [ -d "$REPOS" ] || die "저장소 폴더가 없습니다: $REPOS"
 DIR="$REPOS/$REPO.git"
 
-# 소유자: 지정이 없으면 기존 미러의 origin 에서 읽는다
-if [ -z "$OWNER" ]; then
-  for m in "$REPOS"/*.git; do
-    [ -d "$m" ] || continue
-    url="$(git -c safe.directory="$m" -C "$m" config --get remote.origin.url 2>/dev/null)" || continue
-    OWNER="$(echo "$url" | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')"
-    [ -n "$OWNER" ] && break
-  done
-  [ -n "$OWNER" ] || die "GitHub 소유자를 알 수 없습니다 (-o <소유자> 로 지정)"
+# 소유자·접속 방식: 지정이 없으면 기존 미러의 origin 을 따른다
+for m in "$REPOS"/*.git; do
+  [ -d "$m" ] || continue
+  url="$(git -c safe.directory="$m" -C "$m" config --get remote.origin.url 2>/dev/null)" || continue
+  o="$(echo "$url" | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')"
+  [ -n "$o" ] || continue
+  [ -n "$OWNER" ] || OWNER="$o"
+  if [ -z "$SCHEME" ]; then
+    case "$url" in https://*) SCHEME=https ;; *) SCHEME=ssh ;; esac
+  fi
+  break
+done
+[ -n "$OWNER" ] || die "GitHub 소유자를 알 수 없습니다 (-o <소유자> 로 지정)"
+SCHEME="${SCHEME:-https}"
+if [ "$SCHEME" = ssh ]; then
+  REMOTE="git@github.com:$OWNER/$REPO.git"
+else
+  REMOTE="https://github.com/$OWNER/$REPO.git"
 fi
+
+# GitHub 연결이 막혀도 멈춰 있지 않게: 입력 대기 금지, 연결·전송 지연 시 실패
+export GIT_TERMINAL_PROMPT=0
+export GIT_SSH_COMMAND="ssh -o ConnectTimeout=15 -o BatchMode=yes"
+GITNET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30)
 
 echo "=== 1. 미러 준비 ($DIR) ==="
 if [ -d "$DIR" ]; then
+  git -c safe.directory="$DIR" -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 \
+    || die "덜 받아진 폴더가 남아 있습니다. 지우고 다시 실행하세요: rm -rf $DIR"
   echo "이미 있음 → fetch 만 합니다"
-  git -c safe.directory="$DIR" -C "$DIR" fetch --prune || die "fetch 실패 (GitHub 인증 확인)"
+  git "${GITNET[@]}" -c safe.directory="$DIR" -C "$DIR" fetch --prune \
+    || die "fetch 실패 (GitHub 연결·인증 확인)"
 else
-  git clone --mirror "git@github.com:$OWNER/$REPO.git" "$DIR" \
-    || die "클론 실패: $OWNER/$REPO (저장소 이름·GitHub SSH 키 확인)"
+  echo "받는 곳: $REMOTE"
+  if ! git "${GITNET[@]}" clone --mirror "$REMOTE" "$DIR"; then
+    rm -rf "$DIR"
+    die "클론 실패: $REMOTE (저장소 이름, GitHub 연결·인증 확인)"
+  fi
 fi
 chown -R 999:999 "$DIR"
 echo "완료: 소유자 999:999"
