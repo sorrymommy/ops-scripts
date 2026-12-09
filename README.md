@@ -152,7 +152,8 @@ Redmine 은 원격 저장소를 직접 읽지 못하므로, 서버에 **미러(b
 
 - **Redmine 폴더**: 실행 중인 redmine 컨테이너의 compose 폴더를 자동으로 찾는다. 여러 개면 `-d <폴더>` 또는 `export REDMINE_DIR=<폴더>`.
 - **GitHub 소유자**: 이미 받아 둔 미러의 origin 에서 읽는다. 첫 저장소이거나 다른 소유자면 `-o <소유자>` 또는 `<소유자>/<저장소>`.
-- **전제**: compose 에 `./volumes/redmine/repos:/usr/src/redmine/repos` 마운트(`:ro` 가능), private 저장소면 서버 root 에 GitHub SSH 키.
+- **전제**: compose 에 `./volumes/redmine/repos:/usr/src/redmine/repos` 마운트(`:ro` 가능), private 저장소면 서버 root 에 GitHub 인증(HTTPS 토큰 또는 SSH 키).
+- **접속 방식**: 기존 미러와 같은 방식(HTTPS/SSH)을 따르고, 미러가 없으면 HTTPS. SSH 로 받으려면 `--ssh`. GitHub 연결이 안 되면 멈춰 있지 않고 30초 안에 실패한다.
 - 저장소 등록은 REST API 에 기능이 없어서 컨테이너 안 `rails runner` 로 한다. 볼륨이 `:ro` 여도 DB 기록만 하므로 문제없다.
 - 다시 실행해도 된다: 미러가 있으면 fetch 만, 이미 등록돼 있으면 건너뛴다. 같은 식별자가 다른 경로로 등록돼 있으면 멈춘다.
 
